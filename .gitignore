@@ -35,8 +35,7 @@ native/windows-registry/build/
 native/windows-registry/bin/
 native/windows-security/build/
 native/windows-security/bin/
-.build/windows-security/
-
+.build/
 .pnpm-store/
 package-lock.json
 

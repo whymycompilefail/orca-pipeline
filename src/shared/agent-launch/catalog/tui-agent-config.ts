@@ -310,19 +310,12 @@ const TUI_AGENT_CONFIG_SOURCE: Record<TuiAgent, TuiAgentConfigSource> = {
     windowsInputRecordPasteNewline: 'alt-enter'
   },
   dsh: {
-    detectCmd: 'dsh-tui',
+    detectCmd: 'dsh',
     detectCmdAliases: ['dst'],
-    detectRequiredCommands: ['dsh'],
-    // A first bare launch opens the session browser instead of the composer.
-    launchCmd: 'dsh-tui .',
+    // Headless one-shot: the prompt rides argv, the process exits when the turn is done.
+    launchCmd: 'dsh --profile headless',
     expectedProcess: 'dsh',
-    promptInjectionMode: 'stdin-after-start',
-    // The whale intro keeps repainting behind the ready composer.
-    draftPasteReadySignal: 'dsh-composer-prompt',
-    // Why: dsh-tui's launchpad (0.17) and chat composer (0.20) refuse Enter, keeping the draft,
-    // until its session is ready (1-24 s).
-    submitRetryDelayMs: 1000,
-    submitRetryBudgetMs: 30_000
+    promptInjectionMode: 'argv'
   },
   zcode: {
     detectCmd: 'zcode',

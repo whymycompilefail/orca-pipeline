@@ -1,33 +1,19 @@
 import type { OrchestrationDb } from '../../db/orchestration-db'
 import type { MessageRow, WorkerReportOutcome } from '../../db/orchestration-records'
 import { workerReportObservation } from '../reports/worker-report-observation'
-import { parsePaneKey } from '../../../../../shared/workspace-layout/stable-pane-id'
 import { getRemoteDispatch } from '../../db/remote-owned/remote-dispatch-records'
 import { workerDoneRejectionReason } from './worker-done-resend'
 import { parseObjectPayload } from '../../../rpc/methods/orchestration/messaging/message-payload'
+import { applyVerifyGate, buildWorkerReportResult } from './verify-gate'
+import {
+  buildLifecycleAuthorityRejectionReason,
+  hasLifecycleAuthority,
+  rejectLifecycleMessage,
+  type LifecycleRejectionCode,
+  type LifecycleRejectionResult
+} from './lifecycle-authority'
 
-// Pane break-out changes tab ids; unparseable legacy keys support exact equality only.
-function isSamePane(assigneePaneKey: string, senderPaneKey: string): boolean {
-  if (assigneePaneKey === senderPaneKey) {
-    return true
-  }
-  const assigneeLeaf = parsePaneKey(assigneePaneKey)?.leafId
-  const senderLeaf = parsePaneKey(senderPaneKey)?.leafId
-  return Boolean(assigneeLeaf && senderLeaf && assigneeLeaf === senderLeaf)
-}
-
-export function hasLifecycleAuthority(
-  dispatch: { assignee_handle: string | null; assignee_pane_key: string | null },
-  msg: MessageRow
-): boolean {
-  if (dispatch.assignee_pane_key) {
-    return Boolean(
-      msg.sender_pane_key && isSamePane(dispatch.assignee_pane_key, msg.sender_pane_key)
-    )
-  }
-  // Legacy rows require the recorded handle; payload knowledge alone grants no authority.
-  return dispatch.assignee_handle === msg.from_handle
-}
+export { hasLifecycleAuthority }
 
 /** The sender the home's relay import stores a federated Dispatch's reports under. */
 export function isFederatedRelaySender(
@@ -51,24 +37,6 @@ export type LifecycleReconciliationResult =
   | { action: 'completed'; taskId: string; dispatchId: string; autoReleaseAt?: string }
   | { action: 'failed'; taskId: string; dispatchId: string; autoReleaseAt?: string }
   | { action: 'heartbeat_recorded'; dispatchId: string }
-
-export type LifecycleRejectionCode =
-  | 'sender_not_assignee'
-  | 'invalid_payload'
-  | 'missing_task_id'
-  | 'missing_dispatch_id'
-  | 'invalid_outcome'
-  | 'unknown_task'
-  | 'unknown_dispatch'
-  | 'task_dispatch_mismatch'
-  | 'inactive_dispatch'
-  | 'stale_dispatch'
-
-export type LifecycleRejectionResult = {
-  action: 'rejected'
-  code: LifecycleRejectionCode
-  reason: string
-}
 
 type LogFn = (msg: string) => void
 
@@ -262,17 +230,26 @@ function reconcileWorkerDoneMessage(
       ? payload.filesModified
       : []
 
-  const result = JSON.stringify({
-    provenance: 'worker_report',
-    outcome,
-    messageId: msg.id,
-    reportedBy: msg.from_handle,
-    subject: msg.subject,
-    body: msg.body,
-    completedBy: msg.from_handle,
+  // Independent acceptance: the worker's claim stands only if the gate accepts it.
+  const verification = applyVerifyGate({
+    db,
+    taskId,
+    dispatchId,
+    runId: dispatch.run_id,
+    outcome: outcome as WorkerReportOutcome,
+    onLog
+  })
+  if (verification.kind === 'dispatch_gone') {
+    return { action: 'ignored' }
+  }
+  if (verification.kind === 'verification_failed') {
+    return { action: 'failed', taskId, dispatchId, autoReleaseAt: verification.autoReleaseAt }
+  }
+  const result = buildWorkerReportResult({
+    msg,
+    outcome: outcome as WorkerReportOutcome,
     filesModified,
-    reportPath: typeof payload.reportPath === 'string' ? payload.reportPath : null,
-    completedAt: new Date().toISOString()
+    reportPath: typeof payload.reportPath === 'string' ? payload.reportPath : null
   })
   const settlement = db.settleWorkerReport({
     taskId,
@@ -292,28 +269,4 @@ function reconcileWorkerDoneMessage(
   }
   onLog(`Task ${taskId} completed by worker report`)
   return { action: 'completed', taskId, dispatchId, autoReleaseAt }
-}
-
-function rejectLifecycleMessage(
-  db: OrchestrationDb,
-  msg: MessageRow,
-  code: LifecycleRejectionCode,
-  reason: string,
-  onLog: LogFn
-): LifecycleRejectionResult {
-  onLog(`Warning: ${msg.type} rejected: ${reason}`)
-  db.convertLifecycleMessageToRejection(msg.id, code, reason)
-  return { action: 'rejected', code, reason }
-}
-
-function buildLifecycleAuthorityRejectionReason(
-  dispatchId: string,
-  dispatch: { assignee_handle: string | null; assignee_pane_key: string | null },
-  msg: MessageRow
-): string {
-  return (
-    `dispatch ${dispatchId} expected handle ${dispatch.assignee_handle ?? '<unknown>'}, ` +
-    `pane ${dispatch.assignee_pane_key ?? '<legacy>'}; received handle ${msg.from_handle}, ` +
-    `pane ${msg.sender_pane_key ?? '<missing>'}`
-  )
 }
