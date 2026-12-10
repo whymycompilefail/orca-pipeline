@@ -98,6 +98,11 @@ export type WslMoveDriverDeps = {
   isDistroRunning?: (distro: string) => Promise<boolean>
   /** Busy, working, automation and dispatch facts for the scope, from their owning stores. */
   gateInputs: (scope: WslMoveTerminalScope) => Promise<WslMoveGateInputs>
+  /**
+   * Records the daemon's running sessions so `gateInputs` sees panes the window restored but has
+   * not reopened yet; false or a throw when the daemon did not answer in time.
+   */
+  refreshTerminals?: () => Promise<boolean>
   /** The panes the scope's live terminals belong to; read before Sleep ends their sessions. */
   listPanes: (scope: WslMoveTerminalScope) => readonly WslMoveRestoreHintPane[]
   /**

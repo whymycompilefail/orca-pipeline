@@ -15,6 +15,12 @@ import { WSL_MOVE_ORCHESTRATOR_NOT_NOW_MS } from './wsl-move-orchestrator-transi
 
 const DAY = 24 * 60 * 60_000
 
+const wakeAllOf = async (h: Stage2Harness): Promise<void> => {
+  for (const wake of WAKES) {
+    await h.orchestrator().trigger('Ubuntu', wake)
+  }
+}
+
 describe('the Stage 2 flip', () => {
   let h: Stage2Harness
 
@@ -77,6 +83,30 @@ describe('the Stage 2 flip', () => {
       await h.orchestrator().trigger('Ubuntu', wake)
     }
     h.expectNoMove()
+  })
+
+  it('retries an export-incomplete park once on a new build, never on the same one', async () => {
+    h.restartWith(h.saved({ kind: 'parked', reason: 'export-incomplete' }, null))
+    await wakeAllOf(h)
+    h.expectNoMove()
+    h.restartWith({
+      ...h.saved({ kind: 'parked', reason: 'export-incomplete' }, null),
+      appVersion: '1.0.0'
+    })
+    await h.orchestrator().trigger('Ubuntu', 'connect')
+    expect(h.ports.start).toHaveBeenCalledTimes(1)
+  })
+
+  it('waits on an automation run that started after the preview, then moves once it ends', async () => {
+    vi.mocked(h.ports.start).mockResolvedValueOnce({
+      outcome: 'refused',
+      code: 'wsl_move_terminals_blocked',
+      blockers: [{ kind: 'automation-running', ids: ['run-1'], actions: ['wait', 'skip-project'] }]
+    })
+    await h.orchestrator().trigger('Ubuntu', 'connect')
+    expect(stateOf(h.orchestrator(), 'Ubuntu')).toMatchObject({ kind: 'deferred' })
+    await h.ports.advance(DAY)
+    expect(stateOf(h.orchestrator(), 'Ubuntu')).toEqual({ kind: 'done', migrationId: 'm1' })
   })
 
   it('asks again after a lapsed Not now, and never moves on its own', async () => {

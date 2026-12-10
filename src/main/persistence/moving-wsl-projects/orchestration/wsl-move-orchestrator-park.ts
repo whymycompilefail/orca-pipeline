@@ -6,14 +6,16 @@ export function parkedMayStart(
   newBuild: boolean
 ): boolean {
   switch (state.reason) {
-    // A new build may carry the fix for whatever kept failing, or the host's update.
+    // A new build may carry the fix for whatever kept failing, or the host's update. An export
+    // refusal can be passing state too (a run in flight before builds that wait on it, a slept
+    // pane's history unreadable once): park it, but try once more on the next build.
     case 'attempts-exhausted':
     case 'host-update-required':
     case 'stuck':
+    case 'export-incomplete':
       return newBuild
     // The user answered: a lapsed Not now brings the prompt back, never a move of its own.
     case 'not-now':
-    case 'export-incomplete':
     case 'manifest-too-large':
     case 'declined':
     case 'removal-pending':
