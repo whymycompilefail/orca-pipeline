@@ -22,7 +22,12 @@ function userDataPath(): string {
 
 afterAll(() => {
   if (userData) {
-    rmSync(userData, { recursive: true, force: true })
+    // Windows keeps SQLite handles in-process until the worker exits, so removal is best effort.
+    try {
+      rmSync(userData, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    } catch {
+      // The per-run temp root is removed by the runner on exit anyway.
+    }
   }
 })
 
