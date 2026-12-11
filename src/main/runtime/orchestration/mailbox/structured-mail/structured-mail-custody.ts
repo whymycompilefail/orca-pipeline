@@ -7,7 +7,8 @@ import type { StructuredPointerTarget } from '../structured-pointer/structured-m
 import { structuredMailboxCustody } from '../routing/structured-session-mail-target'
 import { structuredMailWasDeliveredWhole } from './structured-mail-whole'
 import type { JournalMailObservation } from '../../../../native-chat/agent-session-journal/journal-mail-observation'
-import { reconcileLifecycleMessage } from '../../workers/lifecycle/lifecycle-reconciliation'
+import { reconcileLifecycleMessageWithVerdict } from '../../workers/lifecycle/lifecycle-reconciliation'
+import { acceptedVerdict, type VerifyGateVerdict } from '../../workers/lifecycle/verify-gate'
 import type { QueuedMessageOwed } from '../../../../native-chat/agent-session-journal/queued-messages/queued-message-consume-error'
 import { sessionMailTaker } from '../../db/messages/mail-taker'
 import {
@@ -215,7 +216,9 @@ export function settleStructuredMailAttempt(
   /** Given by a settling pass or a send's own answer: mail in doubt gets a pointer, and a pointer in
    *  doubt may get one more. Without it (a check, which reads the mail itself) it is left for `check`. */
   repoint?: (row: StructuredMailSendRow) => boolean,
-  retryRejected = false
+  retryRejected = false,
+  /** The gate's verdict for this message, read before a caller's transaction; no gate passes the accepted one. */
+  verdict: VerifyGateVerdict = acceptedVerdict()
 ) {
   const decision = { outstanding: false, released: false, resend: false, renew: false, wake: false }
   const current = db.getStructuredMailSend(row.mailbox_handle, row.message_id)
@@ -255,7 +258,7 @@ export function settleStructuredMailAttempt(
     case 'accepted': {
       const message = db.getMessageById(row.message_id)
       if (message) {
-        reconcileLifecycleMessage(db, message)
+        reconcileLifecycleMessageWithVerdict(db, message, verdict)
       }
       const corrected = db.getMessageById(row.message_id)
       if (

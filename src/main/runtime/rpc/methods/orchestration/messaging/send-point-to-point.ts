@@ -7,8 +7,9 @@ import type { OrchestrationDb } from '../../../../orchestration/db/orchestration
 import type { OrcaRuntimeService } from '../../../../orca-runtime'
 import {
   isFederatedRelaySender,
-  reconcileLifecycleMessage
+  reconcileLifecycleMessageWithVerdict
 } from '../../../../orchestration/workers/lifecycle/lifecycle-reconciliation'
+import { prepareWorkerVerifyGate } from '../../../../orchestration/workers/lifecycle/verify-gate'
 import { bindCoordinatorMutationPayload } from '../../../../orchestration/workers/reports/dispatch-message-binding'
 import { isDispatchMutationMessageType } from '../../../../../../shared/rpc-contract/orchestration/orchestration-params'
 import { parseMessageTaskId, withMessageTaskId } from './message-payload'
@@ -36,7 +37,7 @@ import type { z } from 'zod'
 type SendParamsInput = z.infer<typeof SendParams>
 type SendReceipt = <T extends object>(receipt: T) => T & { warnings?: SendRecipientWarning[] }
 
-export function sendPointToPointMessage(args: {
+export async function sendPointToPointMessage(args: {
   params: SendParamsInput
   runtime: OrcaRuntimeService
   db: OrchestrationDb
@@ -55,7 +56,7 @@ export function sendPointToPointMessage(args: {
   sentSessionRequest: CapturedSentSessionRequest | null
   mutationReceiptKey: SentSessionRequestReceiptKey | undefined
   withSendWarnings: SendReceipt
-}): { receipt: unknown; finishPublication?: (receipt: unknown) => Promise<unknown> } {
+}): Promise<{ receipt: unknown; finishPublication?: (receipt: unknown) => Promise<unknown> }> {
   const { params, runtime, db, from, to, dispatchId, messageRunId, senderPaneKey } = args
   const {
     legacyCoordinatorRunId,
@@ -72,6 +73,8 @@ export function sendPointToPointMessage(args: {
   const processIncarnation = isDispatchMutationMessageType(messageType)
     ? resolveProcessIncarnation()
     : undefined
+  // The gate is real I/O; the settlement transaction cannot wait on it, so its verdict is read here.
+  const verdict = await prepareWorkerVerifyGate({ db, payload: params.payload })
   const commitMessage = (): {
     receipt: object
     nudge: () => void
@@ -167,7 +170,7 @@ export function sendPointToPointMessage(args: {
     }
 
     if (msg.type === 'worker_done' || msg.type === 'heartbeat') {
-      const reconciled = reconcileLifecycleMessage(db, msg)
+      const reconciled = reconcileLifecycleMessageWithVerdict(db, msg, verdict)
       // Suppressed mail is already read; do not wake a waiter to an empty inbox.
       if (reconciled.action === 'suppressed') {
         return recordReceiptForPostCommitNudge(

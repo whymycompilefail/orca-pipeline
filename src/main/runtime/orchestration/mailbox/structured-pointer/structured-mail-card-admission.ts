@@ -29,6 +29,7 @@ import type { StructuredPointerTarget } from './structured-mailbox-pointer-deliv
 import { readReportItems } from './structured-mail-report-items'
 import type { StructuredMailStartRetry } from '../structured-mail/structured-mail-start-retry'
 import { restoredMailNeedsRunningAgent } from './restored-mail-admission'
+import { acceptedVerdict, prepareWorkerVerifyGate } from '../../workers/lifecycle/verify-gate'
 
 export type StructuredMailAdmitStep = 'next' | 'park' | 'split'
 
@@ -289,13 +290,23 @@ export async function admitStructuredMailCard<TWaiter extends OrchestrationMessa
           ctx.startRetry?.forget(mailboxHandle)
         }
         for (const attempt of attempts) {
+          // An accepted report is settled through the verification gate, which must run before the settle.
+          const verdict =
+            observed.state.kind === 'accepted'
+              ? await prepareWorkerVerifyGate({
+                  db,
+                  payload: db.getMessageById(attempt.message_id)?.payload ?? null
+                })
+              : acceptedVerdict()
           // A send's own answer in doubt points at the mail, as a settling pass would.
           const settled = mailCustody.settleStructuredMailAttempt(
             db,
             attempt,
             observed,
             () => ctx.authority.owedTo(sessionId, mailboxHandle, [attempt.message_id]),
-            (row) => ctx.authority.repointOnce(row)
+            (row) => ctx.authority.repointOnce(row),
+            false,
+            verdict
           )
           if (settled.released) {
             queueMicrotask(() => ctx.redeliver(mailboxHandle))

@@ -10,7 +10,8 @@ import type {
 import { runLifecycleWriteTransaction } from '../../../../orchestration/db/lifecycle-write-transaction-runner'
 import { settleStructuredMailAttempt } from '../../../../orchestration/mailbox/structured-mail/structured-mail-custody'
 import { createStructuredMailboxPointerHost } from '../../../../orchestration/mailbox/structured-pointer/structured-mailbox-pointer-host'
-import { reconcileLifecycleMessage } from '../../../../orchestration/workers/lifecycle/lifecycle-reconciliation'
+import { reconcileLifecycleMessageWithVerdict } from '../../../../orchestration/workers/lifecycle/lifecycle-reconciliation'
+import { prepareVerifyGateVerdicts } from '../../../../orchestration/workers/lifecycle/verify-gate'
 import { getStructuredAgentSessionHost } from '../../../../../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import type { StructuredMailSourceHold } from '../../../../../native-chat/agent-session-wire/observations/structured-agent-session-mail-sources'
 import type { JournalMailObservation } from '../../../../../native-chat/agent-session-journal/journal-mail-observation'
@@ -100,6 +101,8 @@ export class CheckMailReconciliation {
     const selectedById = new Map(args.selected.map((message) => [message.id, message]))
     for (;;) {
       this.assertCurrent(args.revalidate)
+      // The gate is real I/O: read its verdicts before the write transaction, which must stay synchronous.
+      const verdictOf = await prepareVerifyGateVerdicts(this.db, ids)
       const attempts = this.db.getStructuredMailSendsForMessages(ids)
       const observedSet = reservationSet(attempts)
       let hold: StructuredMailSourceHold | undefined
@@ -164,7 +167,7 @@ export class CheckMailReconciliation {
                 message.to_handle === original.to_handle &&
                 message.run_id === original.run_id
               ) {
-                reconcileLifecycleMessage(this.db, message)
+                reconcileLifecycleMessageWithVerdict(this.db, message, verdictOf(message.id))
               }
             }
             if (evidenceCurrent) {
@@ -198,7 +201,10 @@ export class CheckMailReconciliation {
                         }
                       },
                       args.claimId
-                    )
+                    ),
+                  undefined,
+                  false,
+                  verdictOf(attempt.message_id)
                 )
               })
             }

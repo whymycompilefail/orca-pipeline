@@ -16,7 +16,7 @@ describe('lifecycle reconciliation', () => {
   const LEAF_A = '11111111-1111-1111-8111-111111111111'
   const LEAF_B = '22222222-2222-4222-9222-222222222222'
 
-  it('completes an exact-authority worker_done after an uncertain worker start', () => {
+  it('completes an exact-authority worker_done after an uncertain worker start', async () => {
     db = new OrchestrationDb(':memory:')
     const task = db.createTask({ runId: 'run_legacy_local', spec: 'work' })
     const started = db.createStartingWorkerDispatch({
@@ -51,7 +51,7 @@ describe('lifecycle reconciliation', () => {
       senderPaneKey: paneKey
     })
 
-    expect(reconcileLifecycleMessage(db, message)).toEqual({
+    expect(await reconcileLifecycleMessage(db, message)).toEqual({
       action: 'completed',
       taskId: task.id,
       dispatchId: started.dispatch.id
@@ -61,7 +61,7 @@ describe('lifecycle reconciliation', () => {
     expect(db.getWorkerDispatch(started.dispatch.id)?.state).toBe('succeeded')
   })
 
-  it('fails both the dispatch and task from an authenticated failed worker report', () => {
+  it('fails both the dispatch and task from an authenticated failed worker report', async () => {
     db = new OrchestrationDb(':memory:')
     const task = db.createTask({ runId: 'run_legacy_local', spec: 'work' })
     const dispatch = createRootDispatch(db, task.id, 'term_worker', `tab_w:${LEAF_A}`)
@@ -81,7 +81,7 @@ describe('lifecycle reconciliation', () => {
       senderPaneKey: `tab_w:${LEAF_A}`
     })
 
-    expect(reconcileLifecycleMessage(db, message)).toEqual({
+    expect(await reconcileLifecycleMessage(db, message)).toEqual({
       action: 'failed',
       taskId: task.id,
       dispatchId: dispatch.id
@@ -116,7 +116,7 @@ describe('lifecycle reconciliation', () => {
     expect(db.getDispatchContextById(dispatch.id)?.status).toBe('dispatched')
   })
 
-  it('replays an identical terminal outcome without mutating settled state', () => {
+  it('replays an identical terminal outcome without mutating settled state', async () => {
     db = new OrchestrationDb(':memory:')
     const task = db.createTask({ runId: 'run_legacy_local', spec: 'work' })
     const dispatch = createRootDispatch(db, task.id, 'term_worker')
@@ -130,13 +130,13 @@ describe('lifecycle reconciliation', () => {
         payload: JSON.stringify({ taskId: task.id, dispatchId: dispatch.id, outcome: 'succeeded' })
       })
 
-    expect(reconcileLifecycleMessage(db, makeMessage()).action).toBe('completed')
+    expect((await reconcileLifecycleMessage(db, makeMessage())).action).toBe('completed')
     const result = db.getTask(task.id)?.result
-    expect(reconcileLifecycleMessage(db, makeMessage()).action).toBe('completed')
+    expect((await reconcileLifecycleMessage(db, makeMessage())).action).toBe('completed')
     expect(db.getTask(task.id)?.result).toBe(result)
   })
 
-  it('completes worker_done from the same leaf after a pane break-out changed the tab half', () => {
+  it('completes worker_done from the same leaf after a pane break-out changed the tab half', async () => {
     db = new OrchestrationDb(':memory:')
     const task = db.createTask({ runId: 'run_legacy_local', spec: 'work' })
     // The Dispatch has the new tab key, but the worker still carries its spawn-time key.
@@ -151,11 +151,11 @@ describe('lifecycle reconciliation', () => {
       senderPaneKey: `tab_old:${LEAF_A}`
     })
 
-    expect(reconcileLifecycleMessage(db, message).action).toBe('completed')
+    expect((await reconcileLifecycleMessage(db, message)).action).toBe('completed')
     expect(db.getTask(task.id)?.status).toBe('completed')
   })
 
-  it('rejects mismatched opaque pane keys instead of treating them as legacy', () => {
+  it('rejects mismatched opaque pane keys instead of treating them as legacy', async () => {
     db = new OrchestrationDb(':memory:')
     const task = db.createTask({ runId: 'run_legacy_local', spec: 'work' })
     const dispatch = createRootDispatch(db, task.id, 'term_owner', `tab_w:${LEAF_A}`)
@@ -169,11 +169,11 @@ describe('lifecycle reconciliation', () => {
       senderPaneKey: 'tab_w:42'
     })
 
-    expect(reconcileLifecycleMessage(db, message).action).toBe('rejected')
+    expect((await reconcileLifecycleMessage(db, message)).action).toBe('rejected')
     expect(db.getTask(task.id)?.status).toBe('dispatched')
   })
 
-  it('rejects worker_done from a foreign pane that claims the assignee handle', () => {
+  it('rejects worker_done from a foreign pane that claims the assignee handle', async () => {
     db = new OrchestrationDb(':memory:')
     const task = db.createTask({ runId: 'run_legacy_local', spec: 'work' })
     const dispatch = createRootDispatch(db, task.id, 'term_owner', `tab_w1:${LEAF_A}`)
@@ -187,7 +187,7 @@ describe('lifecycle reconciliation', () => {
       senderPaneKey: `tab_w2:${LEAF_B}`
     })
 
-    expect(reconcileLifecycleMessage(db, message)).toMatchObject({
+    expect(await reconcileLifecycleMessage(db, message)).toMatchObject({
       action: 'rejected',
       code: 'sender_not_assignee',
       reason: expect.stringContaining('expected handle term_owner')
@@ -207,7 +207,7 @@ describe('lifecycle reconciliation', () => {
     })
     const rereadLogs: string[] = []
     expect(
-      persisted && reconcileLifecycleMessage(db, persisted, (line) => rereadLogs.push(line))
+      persisted && (await reconcileLifecycleMessage(db, persisted, (line) => rereadLogs.push(line)))
     ).toMatchObject({
       action: 'rejected',
       code: 'sender_not_assignee'
@@ -216,7 +216,7 @@ describe('lifecycle reconciliation', () => {
     expect(rereadLogs.some((line) => line.includes('worker_done rejected'))).toBe(true)
   })
 
-  it('uses exact handle equality only for a legacy dispatch without a pane key', () => {
+  it('uses exact handle equality only for a legacy dispatch without a pane key', async () => {
     db = new OrchestrationDb(':memory:')
     const acceptedTask = db.createTask({
       runId: 'run_legacy_local',
@@ -235,7 +235,7 @@ describe('lifecycle reconciliation', () => {
         outcome: 'succeeded'
       })
     })
-    expect(reconcileLifecycleMessage(db, accepted).action).toBe('completed')
+    expect((await reconcileLifecycleMessage(db, accepted)).action).toBe('completed')
 
     const rejectedTask = db.createTask({
       runId: 'run_legacy_local',
@@ -254,14 +254,14 @@ describe('lifecycle reconciliation', () => {
         outcome: 'succeeded'
       })
     })
-    expect(reconcileLifecycleMessage(db, rejected)).toMatchObject({
+    expect(await reconcileLifecycleMessage(db, rejected)).toMatchObject({
       action: 'rejected',
       code: 'sender_not_assignee'
     })
     expect(db.getTask(rejectedTask.id)?.status).toBe('dispatched')
   })
 
-  it('does not release a dependent when a foreign completion wins the arrival race', () => {
+  it('does not release a dependent when a foreign completion wins the arrival race', async () => {
     db = new OrchestrationDb(':memory:')
     const parent = db.createTask({ runId: 'run_legacy_local', spec: 'parent' })
     const child = db.createTask({
@@ -285,7 +285,7 @@ describe('lifecycle reconciliation', () => {
       payload,
       senderPaneKey: `tab_c:${LEAF_B}`
     })
-    expect(reconcileLifecycleMessage(db, foreign)).toMatchObject({
+    expect(await reconcileLifecycleMessage(db, foreign)).toMatchObject({
       action: 'rejected',
       code: 'sender_not_assignee'
     })
@@ -300,11 +300,11 @@ describe('lifecycle reconciliation', () => {
       payload,
       senderPaneKey: `tab_w_after:${LEAF_A}`
     })
-    expect(reconcileLifecycleMessage(db, owner).action).toBe('completed')
+    expect((await reconcileLifecycleMessage(db, owner)).action).toBe('completed')
     expect(db.getTask(child.id)?.status).toBe('ready')
   })
 
-  it('does not let a foreign replay overwrite an authorized completion', () => {
+  it('does not let a foreign replay overwrite an authorized completion', async () => {
     db = new OrchestrationDb(':memory:')
     const task = db.createTask({ runId: 'run_legacy_local', spec: 'work' })
     const dispatch = createRootDispatch(db, task.id, 'term_worker', `tab_w:${LEAF_A}`)
@@ -322,7 +322,7 @@ describe('lifecycle reconciliation', () => {
       payload,
       senderPaneKey: `tab_w:${LEAF_A}`
     })
-    expect(reconcileLifecycleMessage(db, owner).action).toBe('completed')
+    expect((await reconcileLifecycleMessage(db, owner)).action).toBe('completed')
     const result = db.getTask(task.id)?.result
 
     const replay = db.insertMessage({
@@ -334,14 +334,14 @@ describe('lifecycle reconciliation', () => {
       payload,
       senderPaneKey: `tab_f:${LEAF_B}`
     })
-    expect(reconcileLifecycleMessage(db, replay)).toMatchObject({
+    expect(await reconcileLifecycleMessage(db, replay)).toMatchObject({
       action: 'rejected',
       code: 'sender_not_assignee'
     })
     expect(db.getTask(task.id)?.result).toBe(result)
   })
 
-  it('keeps a federated worker report the relay import settled when mail delivery rereads it', () => {
+  it('keeps a federated worker report the relay import settled when mail delivery rereads it', async () => {
     db = new OrchestrationDb(':memory:')
     const task = db.createTask({ runId: 'run_legacy_local', spec: 'remote work' })
     const started = db.createStartingWorkerDispatch({
@@ -383,7 +383,7 @@ describe('lifecycle reconciliation', () => {
     })
     expect(db.getTask(task.id)?.status).toBe('completed')
 
-    expect(reconcileLifecycleMessage(db, imported.message)).toEqual({ action: 'ignored' })
+    expect(await reconcileLifecycleMessage(db, imported.message)).toEqual({ action: 'ignored' })
     expect(db.getMessageById('msg_relayed_done')).toMatchObject({
       type: 'worker_done',
       subject: 'Done on the worker host',
@@ -391,7 +391,7 @@ describe('lifecycle reconciliation', () => {
     })
   })
 
-  it('surfaces foreign-pane heartbeats without recording liveness, even with the assignee handle', () => {
+  it('surfaces foreign-pane heartbeats without recording liveness, even with the assignee handle', async () => {
     db = new OrchestrationDb(':memory:')
     const task = db.createTask({ runId: 'run_legacy_local', spec: 'work' })
     const dispatch = createRootDispatch(db, task.id, 'term_owner', `tab_w1:${LEAF_A}`)
@@ -406,7 +406,7 @@ describe('lifecycle reconciliation', () => {
         senderPaneKey: `tab_w2:${LEAF_B}`
       })
 
-      expect(reconcileLifecycleMessage(db, heartbeat)).toMatchObject({
+      expect(await reconcileLifecycleMessage(db, heartbeat)).toMatchObject({
         action: 'rejected',
         code: 'sender_not_assignee'
       })
@@ -415,7 +415,8 @@ describe('lifecycle reconciliation', () => {
       expect(persisted).toMatchObject({ type: 'heartbeat', subject: 'Rejected heartbeat: alive' })
       const rereadLogs: string[] = []
       expect(
-        persisted && reconcileLifecycleMessage(db, persisted, (line) => rereadLogs.push(line))
+        persisted &&
+          (await reconcileLifecycleMessage(db, persisted, (line) => rereadLogs.push(line)))
       ).toMatchObject({ action: 'rejected' })
       expect(rereadLogs.some((line) => line.includes('Heartbeat rejected'))).toBe(true)
     }

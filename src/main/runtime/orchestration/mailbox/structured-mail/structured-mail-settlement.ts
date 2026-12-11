@@ -10,6 +10,7 @@ import {
   settleStructuredMailAttempt,
   type StructuredMailResend
 } from './structured-mail-custody'
+import { acceptedVerdict, prepareWorkerVerifyGate } from '../../workers/lifecycle/verify-gate'
 
 /** Settle what became of earlier sends: the ids still in a chat's hands, and sends to make again.
  *  The chat's host answers what each became; this only stamps it, each retirement guarded by its
@@ -108,13 +109,22 @@ export async function settleStructuredMailSends(input: {
       if (isRetryableOwed) {
         retryableRejected.push(row)
       }
+      // An accepted report is settled through the verification gate, which must run before the settle.
+      const verdict =
+        observation.state.kind === 'accepted'
+          ? await prepareWorkerVerifyGate({
+              db,
+              payload: db.getMessageById(row.message_id)?.payload ?? null
+            })
+          : acceptedVerdict()
       const decision = settleStructuredMailAttempt(
         db,
         row,
         observation,
         owed,
         input.repoint,
-        retryDue
+        retryDue,
+        verdict
       )
       if (decision.outstanding) {
         outstanding.add(row.message_id)

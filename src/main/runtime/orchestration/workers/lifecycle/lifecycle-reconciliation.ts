@@ -4,7 +4,13 @@ import { workerReportObservation } from '../reports/worker-report-observation'
 import { getRemoteDispatch } from '../../db/remote-owned/remote-dispatch-records'
 import { workerDoneRejectionReason } from './worker-done-resend'
 import { parseObjectPayload } from '../../../rpc/methods/orchestration/messaging/message-payload'
-import { applyVerifyGate, buildWorkerReportResult } from './verify-gate'
+import {
+  acceptedVerdict,
+  applyVerifyGate,
+  buildWorkerReportResult,
+  prepareWorkerVerifyGate,
+  type VerifyGateVerdict
+} from './verify-gate'
 import {
   buildLifecycleAuthorityRejectionReason,
   hasLifecycleAuthority,
@@ -62,14 +68,28 @@ function getPersistedLifecycleRejection(
   }
 }
 
-export function reconcileLifecycleMessage(
+export async function reconcileLifecycleMessage(
   db: OrchestrationDb,
   msg: MessageRow,
+  onLog: LogFn = noopLog
+): Promise<LifecycleReconciliationResult> {
+  const verdict =
+    msg.type === 'worker_done'
+      ? await prepareWorkerVerifyGate({ db, payload: msg.payload, onLog })
+      : acceptedVerdict()
+  return reconcileLifecycleMessageWithVerdict(db, msg, verdict, onLog)
+}
+
+/** Settles with a verdict the gate already returned; a caller's write transaction cannot await it. */
+export function reconcileLifecycleMessageWithVerdict(
+  db: OrchestrationDb,
+  msg: MessageRow,
+  verdict: VerifyGateVerdict,
   onLog: LogFn = noopLog
 ): LifecycleReconciliationResult {
   switch (msg.type) {
     case 'worker_done':
-      return reconcileWorkerDoneMessage(db, msg, onLog)
+      return reconcileWorkerDoneMessage(db, msg, verdict, onLog)
     case 'heartbeat':
       return reconcileHeartbeatMessage(db, msg, onLog)
     case 'status':
@@ -131,6 +151,7 @@ function reconcileHeartbeatMessage(
 function reconcileWorkerDoneMessage(
   db: OrchestrationDb,
   msg: MessageRow,
+  verdict: VerifyGateVerdict,
   onLog: LogFn
 ): LifecycleReconciliationResult {
   onLog(`Worker done: ${msg.from_handle} — ${msg.subject}`)
@@ -235,8 +256,8 @@ function reconcileWorkerDoneMessage(
     db,
     taskId,
     dispatchId,
-    runId: dispatch.run_id,
     outcome: outcome as WorkerReportOutcome,
+    verdict,
     onLog
   })
   if (verification.kind === 'dispatch_gone') {

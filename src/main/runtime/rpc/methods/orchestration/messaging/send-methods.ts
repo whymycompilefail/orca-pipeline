@@ -266,7 +266,7 @@ export const ORCHESTRATION_SEND_METHODS = [
         if (admit instanceof Promise && addressedDispatchId) {
           assertDispatchMailboxDeliverable(runtime, db, addressedDispatchId)
         }
-        const sent = sendPointToPointMessage({
+        const sent = await sendPointToPointMessage({
           params,
           runtime,
           db,

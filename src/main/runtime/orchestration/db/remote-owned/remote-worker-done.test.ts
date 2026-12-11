@@ -58,7 +58,10 @@ describe('worker_done from a worker on a paired server', () => {
   }
 
   /** Sends worker_done on the server, imports everything it queued home, and rereads it here. */
-  function deliverWorkerDone(dispatchId: string, payload: { taskId: string; dispatchId: string }) {
+  async function deliverWorkerDone(
+    dispatchId: string,
+    payload: { taskId: string; dispatchId: string }
+  ) {
     const sent = server.insertMessage({
       from: 'term_worker',
       to: `run:${peerRunId}`,
@@ -88,12 +91,12 @@ describe('worker_done from a worker on a paired server', () => {
       })
     }
     return {
-      result: reconcileLifecycleMessage(home, home.getMessageById(sent.id)!),
+      result: await reconcileLifecycleMessage(home, home.getMessageById(sent.id)!),
       message: home.getMessageById(sent.id)!
     }
   }
 
-  it('delivers the report of a worker started with --on unchanged', () => {
+  it('delivers the report of a worker started with --on unchanged', async () => {
     const dispatchId = startOnServer(TASK, 'term_worker')
     recordRemoteStart(home, {
       conversationId: link.conversation_id,
@@ -102,24 +105,27 @@ describe('worker_done from a worker on a paired server', () => {
       requestKey: KEY,
       peerRunId
     })
-    const { result, message } = deliverWorkerDone(dispatchId, { taskId: TASK, dispatchId })
+    const { result, message } = await deliverWorkerDone(dispatchId, { taskId: TASK, dispatchId })
     expect(result).toEqual({ action: 'ignored' })
     expect(message).toMatchObject({ type: 'worker_done', subject: 'done', body: 'report' })
   })
 
-  it("delivers a follow-up's report although its Task exists only on the server", () => {
+  it("delivers a follow-up's report although its Task exists only on the server", async () => {
     startOnServer(TASK, 'term_worker')
     // A send to the finished worker starts its follow-up there under a new Task; this Orca records its Dispatch.
     const followTask = 'task_serveronly01'
     const dispatchId = startOnServer(followTask, 'term_worker_2')
     adoptRemoteAttempt(home, link, { taskId: followTask, dispatchId })
-    const { result, message } = deliverWorkerDone(dispatchId, { taskId: followTask, dispatchId })
+    const { result, message } = await deliverWorkerDone(dispatchId, {
+      taskId: followTask,
+      dispatchId
+    })
     expect(home.getTask(followTask)).toBeUndefined()
     expect(result).toEqual({ action: 'ignored' })
     expect(message).toMatchObject({ type: 'worker_done', subject: 'done', body: 'report' })
   })
 
-  it('still rejects a report naming a Dispatch or Task this Orca does not know', () => {
+  it('still rejects a report naming a Dispatch or Task this Orca does not know', async () => {
     const dispatchId = startOnServer(TASK, 'term_worker')
     recordRemoteStart(home, {
       conversationId: link.conversation_id,
@@ -129,10 +135,10 @@ describe('worker_done from a worker on a paired server', () => {
       peerRunId
     })
     expect(
-      deliverWorkerDone(dispatchId, { taskId: TASK, dispatchId: 'ctx_nowhere' }).result
+      (await deliverWorkerDone(dispatchId, { taskId: TASK, dispatchId: 'ctx_nowhere' })).result
     ).toMatchObject({ action: 'rejected', code: 'unknown_dispatch' })
     expect(
-      deliverWorkerDone(dispatchId, { taskId: 'task_nowhere', dispatchId }).result
+      (await deliverWorkerDone(dispatchId, { taskId: 'task_nowhere', dispatchId })).result
     ).toMatchObject({ action: 'rejected', code: 'unknown_task' })
   })
 })

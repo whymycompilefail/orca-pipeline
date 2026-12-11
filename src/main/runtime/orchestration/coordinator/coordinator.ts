@@ -162,14 +162,14 @@ export class Coordinator {
   }
 
   private async tick(): Promise<boolean> {
-    this.processMessages()
+    await this.processMessages()
     this.processEscalations()
     reblockTasksWithPendingGates(this.db)
     await this.dispatchReadyTasks()
     return this.checkConvergence()
   }
 
-  private processMessages(): void {
+  private async processMessages(): Promise<void> {
     const messages = this.db.getUnreadMessages(this.opts.coordinatorHandle)
     if (messages.length === 0) {
       return
@@ -178,7 +178,7 @@ export class Coordinator {
     for (const msg of messages) {
       switch (msg.type) {
         case 'worker_done':
-          this.handleLifecycleMessage(msg)
+          await this.handleLifecycleMessage(msg)
           break
         case 'escalation':
           this.handleEscalation(msg)
@@ -204,8 +204,8 @@ export class Coordinator {
     )
   }
 
-  private handleLifecycleMessage(msg: MessageRow): void {
-    const result = reconcileLifecycleMessage(this.db, msg, this.opts.onLog)
+  private async handleLifecycleMessage(msg: MessageRow): Promise<void> {
+    const result = await reconcileLifecycleMessage(this.db, msg, this.opts.onLog)
     if (result.action === 'completed') {
       if (!this.state.completedTasks.includes(result.taskId)) {
         this.state.completedTasks.push(result.taskId)
